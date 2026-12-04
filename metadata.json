@@ -1,0 +1,6 @@
+{
+  "name": "Prime Executive Residency",
+  "description": "Complete management, booking, financial ledger, offline desktop synchronization, and CMS deployment ecosystem for Prime Executive Residency.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

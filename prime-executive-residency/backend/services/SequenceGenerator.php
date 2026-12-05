@@ -9,7 +9,7 @@ use InvalidArgumentException;
 
 final class SequenceGenerator
 {
-    private const ALLOWED_PREFIXES = ['PER-CUS', 'PER-BKG', 'PER-SEC'];
+    private const ALLOWED_PREFIXES = ['PER-CUS', 'PER-BKG', 'PER-SEC', 'PER-TXN', 'PER-INV', 'PER-INQ'];
 
     public function __construct(private readonly PDO $pdo) {}
 

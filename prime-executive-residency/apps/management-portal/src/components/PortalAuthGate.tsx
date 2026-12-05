@@ -1,20 +1,26 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Lock, ShieldAlert } from 'lucide-react';
 import { OFFICIAL_PER_LOGO_PATH } from '../../../../shared/data/initialInventory';
-import type { ResidencyEcosystemState } from '../../../../shared/services/residencyStore';
+import {
+  ApiClientError,
+  apiClient,
+  type AuthenticatedStaffSession,
+} from '../../../../shared/services/apiClient';
+import { validateEmail, validatePasswordStrength } from '../../../../shared/validation/validators';
 
 interface PortalAuthGateProps {
-  ecosystemState: ResidencyEcosystemState;
-  onClaimSuperAdmin: (email: string, password: string) => Promise<{ ok: true } | { ok: false; message: string }>;
-  onLogin: (email: string, password: string) => Promise<{ ok: true } | { ok: false; message: string }>;
+  officialLogoPath: string;
+  setupPending: boolean;
+  backendOffline: boolean;
+  onSessionEstablished: (session: AuthenticatedStaffSession) => void;
 }
 
 export const PortalAuthGate: React.FC<PortalAuthGateProps> = ({
-  ecosystemState,
-  onClaimSuperAdmin,
-  onLogin,
+  officialLogoPath,
+  setupPending,
+  backendOffline,
+  onSessionEstablished,
 }) => {
-  const canInitializeAdmin = ecosystemState.superAdminCredentialHash === null;
   const [setupMode, setSetupMode] = useState(false);
 
   // Strictly empty initial fields — never prefill any email or password
@@ -30,7 +36,7 @@ export const PortalAuthGate: React.FC<PortalAuthGateProps> = ({
     setError(null);
 
     const trimmedEmail = email.trim();
-    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+    if (!trimmedEmail || !validateEmail(trimmedEmail)) {
       setError('Enter a valid authorized staff email address.');
       return;
     }
@@ -39,22 +45,46 @@ export const PortalAuthGate: React.FC<PortalAuthGateProps> = ({
       return;
     }
 
-    if (setupMode && canInitializeAdmin) {
+    if (setupMode && setupPending) {
+      const strength = validatePasswordStrength(password);
+      if (!strength.valid) {
+        setError(strength.reason ?? 'Password does not meet security requirements.');
+        return;
+      }
       if (password !== confirmPassword) {
         setError('Passwords do not match.');
         return;
       }
+
       setSubmitting(true);
-      const res = await onClaimSuperAdmin(trimmedEmail, password);
-      setSubmitting(false);
-      if (!res.ok) setError(res.message);
+      try {
+        const session = await apiClient.firstTimeSetup(trimmedEmail, password);
+        onSessionEstablished(session);
+      } catch (err) {
+        setError(
+          err instanceof ApiClientError
+            ? err.message
+            : 'Unable to complete administrator initialization.'
+        );
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
 
     setSubmitting(true);
-    const res = await onLogin(trimmedEmail, password);
-    setSubmitting(false);
-    if (!res.ok) setError(res.message);
+    try {
+      const session = await apiClient.login(trimmedEmail, password, 'Management Portal Browser');
+      onSessionEstablished(session);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to reach authentication service. Please contact your administrator.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -63,7 +93,7 @@ export const PortalAuthGate: React.FC<PortalAuthGateProps> = ({
         <div className="flex flex-col items-center text-center space-y-3">
           <div className="rounded-lg bg-white p-1">
             <img
-              src={ecosystemState.cmsConfig.officialLogoPath || OFFICIAL_PER_LOGO_PATH}
+              src={officialLogoPath || OFFICIAL_PER_LOGO_PATH}
               alt="Prime Executive Residency Official Logo"
               className="h-20 w-auto object-contain"
               referrerPolicy="no-referrer"
@@ -71,17 +101,30 @@ export const PortalAuthGate: React.FC<PortalAuthGateProps> = ({
           </div>
           <div>
             <h1 className="text-xl font-semibold text-[#111827]">
-              {setupMode && canInitializeAdmin
+              {setupMode && setupPending
                 ? 'Administrator Initialization'
                 : 'Management Portal Sign In'}
             </h1>
             <p className="mt-1 text-xs text-[#6B7280]">
-              {setupMode && canInitializeAdmin
+              {setupMode && setupPending
                 ? 'Set a strong initial administrator password (12+ characters with upper, lower, and digit).'
                 : 'Private internal management access for authorized staff only.'}
             </p>
           </div>
         </div>
+
+        {backendOffline && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+          >
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              PHP backend API is offline in static preview mode. Authentication requires the Hostinger
+              PHP 8.2+ and MySQL/MariaDB server.
+            </span>
+          </div>
+        )}
 
         {error && (
           <div
@@ -113,7 +156,7 @@ export const PortalAuthGate: React.FC<PortalAuthGateProps> = ({
 
           <div>
             <label htmlFor="portal-pass" className="block text-xs font-medium text-[#374151] mb-1">
-              {setupMode && canInitializeAdmin ? 'New Password' : 'Password'}
+              {setupMode && setupPending ? 'New Password' : 'Password'}
             </label>
             <div className="relative">
               <input
@@ -138,7 +181,7 @@ export const PortalAuthGate: React.FC<PortalAuthGateProps> = ({
             </div>
           </div>
 
-          {setupMode && canInitializeAdmin && (
+          {setupMode && setupPending && (
             <div>
               <label htmlFor="portal-confirm" className="block text-xs font-medium text-[#374151] mb-1">
                 Confirm Password
@@ -166,7 +209,7 @@ export const PortalAuthGate: React.FC<PortalAuthGateProps> = ({
             <span>
               {submitting
                 ? 'Verifying...'
-                : setupMode && canInitializeAdmin
+                : setupMode && setupPending
                 ? 'Complete Administrator Setup'
                 : 'Sign In'}
             </span>
@@ -175,7 +218,7 @@ export const PortalAuthGate: React.FC<PortalAuthGateProps> = ({
 
         <div className="border-t border-[#E5E7EB] pt-4 text-center space-y-2 text-xs text-[#6B7280]">
           <p>Forgot your password or need access? Please contact your administrator.</p>
-          {canInitializeAdmin && (
+          {setupPending && (
             <button
               type="button"
               onClick={() => {

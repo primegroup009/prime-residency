@@ -1,8 +1,23 @@
 # Security Baseline — Prime Executive Residency
 
-- **Primary Super Admin**: `immrmujeeb@gmail.com` seeded with `password_hash = NULL` and `must_change_password = 1`. No hardcoded passwords exist anywhere in source control.
-- **Password Hashing**: `PASSWORD_ARGON2ID` (64 MiB memory, 4 iterations) with `PASSWORD_BCRYPT` fallback only if Argon2id is unavailable on host PHP build.
-- **Session & CSRF Defense**: Opaque 256-bit tokens hashed with SHA-256 server-side, issued in `HttpOnly; Secure; SameSite=Lax` cookies, paired with per-session CSRF tokens validated on all state-changing requests.
-- **Brute-Force Protection**: IP + email sliding-window rate limiter (`login_attempts`).
-- **Account Lifecycle**: No public staff registration; no self-service forgot-password flow ("Contact Administrator").
-- **Database Safety**: All PDO queries enforce `ATTR_EMULATE_PREPARES => false` with bound parameters.
+- **Primary Super Admin Initialization**: `immrmujeeb@gmail.com` is seeded in MySQL with `password_hash = NULL` and must claim an initial strong password through `/v1/auth/first-time-setup` over HTTPS. No default passwords, hardcoded credentials, or pre-filled login forms exist anywhere in client or backend source code.
+- **Password Hashing & Complexity**: Uses `PASSWORD_ARGON2ID` (`memory_cost = 65536`, `time_cost = 4`, `threads = 1`) with `PASSWORD_BCRYPT` fallback only if Argon2id is unavailable on the host PHP build. Minimum 12 characters with mixed uppercase, lowercase, and numeric characters.
+- **Session & CSRF Protection**:
+  - Server-side opaque 256-bit tokens hashed with SHA-256 in `user_sessions`, delivered via `HttpOnly; Secure; SameSite=Lax` cookies.
+  - Per-session CSRF tokens validated via `X-CSRF-Token` on all mutating portal and CMS endpoints.
+  - Sliding-window idle timeout (`idle_timeout_minutes`, default `60`) enforced server-side and client-side.
+- **Brute-Force & Public Abuse Throttling**:
+  - Sliding-window IP + account lockout (`login_attempts`) on staff login and setup endpoints.
+  - Public booking and inquiry submission throttling (`v1/public/bookings`, `v1/public/inquiries`).
+- **Role-Based Access Control (RBAC)**:
+  - Server-side enforcement via `RbacService::requirePermission` across all 26 granular permission keys.
+  - Database and service-layer guards block deleting, deactivating, or demoting the last active Super Administrator.
+  - Password changes revoke all other active sessions for that user.
+- **Account Lifecycle Policy**:
+  - No public staff sign-up endpoint.
+  - No unauthenticated self-service password reset ("Please contact your administrator.").
+- **Database & File Upload Safety**:
+  - PDO MySQL/MariaDB with `ATTR_EMULATE_PREPARES => false` and parameterized prepared statements only.
+  - Uploaded files validated via PHP `finfo_file` MIME inspection, strict extension allowlists, size bounds, and stored outside direct static execution under `backend/storage/uploads/` streamed with `X-Content-Type-Options: nosniff`.
+- **Internal SEO Redirect Safety**:
+  - Rejects external scheme (`http://`, `https://`, `//`, `javascript:`, `data:`) redirects to eliminate open redirect vectors.

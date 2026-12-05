@@ -1,31 +1,46 @@
 import React, { useMemo, useState } from 'react';
-import type { BookingRecord, PublicBookingRequestPayload, StayDuration } from '../../../shared/types';
+import type {
+  CmsSiteConfig,
+  CmsThemeConfig,
+  GuestReviewRecord,
+  PropertyRecord,
+  SeasonalOfferRecord,
+  StayDuration,
+} from '../../../shared/types';
 import { computeThemeCssVars } from '../../../shared/services/rbacEnforcement';
-import type { ResidencyEcosystemState } from '../../../shared/services/residencyStore';
+import type { PublicRouteMatch } from '../../../shared/utilities/seo';
 import { WebsiteHeader } from './components/WebsiteHeader';
 import { WebsiteFooter } from './components/WebsiteFooter';
 import { HomePage } from './pages/HomePage';
 import { PropertiesCatalogPage } from './pages/PropertiesCatalogPage';
 import { PropertyDetailPage } from './pages/PropertyDetailPage';
-import { OnlineBookingPage } from './pages/OnlineBookingPage';
+import { OnlineBookingPage, type ConfirmedBookingViewModel } from './pages/OnlineBookingPage';
 import { AboutUsPage } from './pages/AboutUsPage';
 import { SpecialOffersPage } from './pages/SpecialOffersPage';
-import { ContactPage, GalleryPage, TermsPage } from './pages/SecondaryPages';
+import { ContactPage, GalleryPage, NotFoundPage, TermsPage } from './pages/SecondaryPages';
 
 interface BookingWebsiteAppProps {
-  ecosystemState: ResidencyEcosystemState;
+  cmsConfig: CmsSiteConfig;
+  theme: CmsThemeConfig;
+  properties: PropertyRecord[];
+  reviews: GuestReviewRecord[];
+  seasonalOffers: SeasonalOfferRecord[];
+  portalRouteSlug: string;
   activePath: string;
+  routeMatch: PublicRouteMatch;
   onNavigate: (path: string) => void;
-  onCreateBooking: (
-    payload: PublicBookingRequestPayload
-  ) => { ok: true; booking: BookingRecord } | { ok: false; errors: Record<string, string> };
 }
 
 export const BookingWebsiteApp: React.FC<BookingWebsiteAppProps> = ({
-  ecosystemState,
+  cmsConfig,
+  theme,
+  properties,
+  reviews,
+  seasonalOffers,
+  portalRouteSlug,
   activePath,
+  routeMatch,
   onNavigate,
-  onCreateBooking,
 }) => {
   const [searchFilter, setSearchFilter] = useState<{
     checkInDate: string;
@@ -43,17 +58,14 @@ export const BookingWebsiteApp: React.FC<BookingWebsiteAppProps> = ({
     occupants?: number;
   }>({});
 
-  const [confirmedBooking, setConfirmedBooking] = useState<BookingRecord | null>(null);
+  const [confirmedBooking, setConfirmedBooking] = useState<ConfirmedBookingViewModel | null>(null);
 
-  const themeVars = useMemo(
-    () => computeThemeCssVars(ecosystemState.publishedTheme),
-    [ecosystemState.publishedTheme]
-  );
+  const themeVars = useMemo(() => computeThemeCssVars(theme), [theme]);
 
   const handleQuickBook = (propertyId: number, offerId?: number) => {
     setConfirmedBooking(null);
     setBookingPrefill({ propertyId, offerId });
-    onNavigate('/booking');
+    onNavigate('/online-booking');
   };
 
   const handleSearchAvailability = (params: {
@@ -66,107 +78,107 @@ export const BookingWebsiteApp: React.FC<BookingWebsiteAppProps> = ({
     onNavigate('/apartments');
   };
 
-  const handleBookSubmit = (payload: PublicBookingRequestPayload) => {
-    const res = onCreateBooking(payload);
-    if (res.ok) {
-      setConfirmedBooking(res.booking);
-      onNavigate('/confirmation');
-    }
-    return res;
-  };
-
   const renderPage = () => {
-    if (activePath === '/apartments') {
-      return (
-        <PropertiesCatalogPage
-          mode="apartments"
-          properties={ecosystemState.properties}
-          searchFilter={searchFilter}
-          onViewDetails={(slug) => onNavigate(`/property/${slug}`)}
-          onQuickBook={(id) => handleQuickBook(id)}
-          onClearSearch={() => setSearchFilter(null)}
-        />
-      );
-    }
+    switch (routeMatch.kind) {
+      case 'apartments':
+        return (
+          <PropertiesCatalogPage
+            mode="apartments"
+            properties={properties}
+            searchFilter={searchFilter}
+            onViewDetails={(slug) => onNavigate(`/properties/${slug}`)}
+            onQuickBook={(id) => handleQuickBook(id)}
+            onClearSearch={() => setSearchFilter(null)}
+          />
+        );
 
-    if (activePath === '/rooms') {
-      return (
-        <PropertiesCatalogPage
-          mode="rooms"
-          properties={ecosystemState.properties}
-          searchFilter={searchFilter}
-          onViewDetails={(slug) => onNavigate(`/property/${slug}`)}
-          onQuickBook={(id) => handleQuickBook(id)}
-          onClearSearch={() => setSearchFilter(null)}
-        />
-      );
-    }
+      case 'rooms':
+        return (
+          <PropertiesCatalogPage
+            mode="rooms"
+            properties={properties}
+            searchFilter={searchFilter}
+            onViewDetails={(slug) => onNavigate(`/properties/${slug}`)}
+            onQuickBook={(id) => handleQuickBook(id)}
+            onClearSearch={() => setSearchFilter(null)}
+          />
+        );
 
-    if (activePath === '/offers') {
-      return (
-        <SpecialOffersPage
-          offers={ecosystemState.seasonalOffers}
-          properties={ecosystemState.properties}
-          onBookOffer={(propertyId, offerId) => handleQuickBook(propertyId, offerId)}
-          onNavigate={onNavigate}
-        />
-      );
-    }
+      case 'offers':
+        return (
+          <SpecialOffersPage
+            offers={seasonalOffers}
+            properties={properties}
+            onBookOffer={(propertyId, offerId) => handleQuickBook(propertyId, offerId)}
+            onNavigate={onNavigate}
+          />
+        );
 
-    if (activePath.startsWith('/property/')) {
-      const slug = activePath.replace('/property/', '');
-      const prop = ecosystemState.properties.find((p) => p.slug === slug);
-      if (prop) {
+      case 'property_detail':
         return (
           <PropertyDetailPage
-            property={prop}
-            ecosystemState={ecosystemState}
-            onBack={() => onNavigate(prop.category === 'single_room' ? '/rooms' : '/apartments')}
+            property={routeMatch.property}
+            onNavigate={onNavigate}
             onProceedToBook={(propertyId, checkInDate, checkOutDate, occupants) => {
               setConfirmedBooking(null);
               setBookingPrefill({ propertyId, checkInDate, checkOutDate, occupants });
-              onNavigate('/booking');
+              onNavigate('/online-booking');
             }}
           />
         );
-      }
-    }
 
-    if (activePath === '/booking' || activePath === '/confirmation') {
-      return (
-        <OnlineBookingPage
-          properties={ecosystemState.properties}
-          ecosystemState={ecosystemState}
-          initialSelection={bookingPrefill}
-          confirmedBooking={activePath === '/confirmation' ? confirmedBooking : null}
-          onSubmitBooking={handleBookSubmit}
-          onNavigate={onNavigate}
-        />
-      );
-    }
+      case 'booking':
+      case 'booking_confirmation':
+        return (
+          <OnlineBookingPage
+            properties={properties}
+            seasonalOffers={seasonalOffers}
+            cmsConfig={cmsConfig}
+            initialSelection={bookingPrefill}
+            confirmedBooking={
+              routeMatch.kind === 'booking_confirmation' ? confirmedBooking : null
+            }
+            onBookingConfirmed={(summary) => {
+              setConfirmedBooking(summary);
+              onNavigate('/booking-confirmation');
+            }}
+            onNavigate={onNavigate}
+          />
+        );
 
-    if (activePath === '/gallery') return <GalleryPage cmsConfig={ecosystemState.cmsConfig} />;
-    if (activePath === '/about' || activePath === '/facilities') {
-      return <AboutUsPage cmsConfig={ecosystemState.cmsConfig} onNavigate={onNavigate} />;
-    }
-    if (activePath === '/contact') return <ContactPage cmsConfig={ecosystemState.cmsConfig} />;
-    if (activePath === '/terms') return <TermsPage cmsConfig={ecosystemState.cmsConfig} />;
+      case 'gallery':
+        return <GalleryPage cmsConfig={cmsConfig} />;
 
-    return (
-      <HomePage
-        cmsConfig={ecosystemState.cmsConfig}
-        theme={ecosystemState.publishedTheme}
-        properties={ecosystemState.properties}
-        reviews={ecosystemState.reviews}
-        seasonalOffers={ecosystemState.seasonalOffers}
-        onNavigate={(path) => {
-          if (path === '/booking') setConfirmedBooking(null);
-          onNavigate(path);
-        }}
-        onSearchAvailability={handleSearchAvailability}
-        onQuickBook={handleQuickBook}
-      />
-    );
+      case 'about':
+        return <AboutUsPage cmsConfig={cmsConfig} onNavigate={onNavigate} />;
+
+      case 'contact':
+        return <ContactPage cmsConfig={cmsConfig} />;
+
+      case 'terms':
+        return <TermsPage cmsConfig={cmsConfig} />;
+
+      case 'not_found':
+        return <NotFoundPage onNavigate={onNavigate} />;
+
+      case 'home':
+      default:
+        return (
+          <HomePage
+            cmsConfig={cmsConfig}
+            theme={theme}
+            properties={properties}
+            reviews={reviews}
+            seasonalOffers={seasonalOffers}
+            onNavigate={(path) => {
+              if (path === '/online-booking') setConfirmedBooking(null);
+              onNavigate(path);
+            }}
+            onSearchAvailability={handleSearchAvailability}
+            onQuickBook={handleQuickBook}
+          />
+        );
+    }
   };
 
   return (
@@ -181,20 +193,20 @@ export const BookingWebsiteApp: React.FC<BookingWebsiteAppProps> = ({
       className="flex min-h-screen flex-col transition-colors"
     >
       <WebsiteHeader
-        cmsConfig={ecosystemState.cmsConfig}
-        theme={ecosystemState.publishedTheme}
-        portalRouteSlug={ecosystemState.systemSettings.portalRouteSlug}
+        cmsConfig={cmsConfig}
+        theme={theme}
+        portalRouteSlug={portalRouteSlug}
         activePath={activePath}
         onNavigate={(path) => {
-          if (path === '/booking') setConfirmedBooking(null);
+          if (path === '/online-booking') setConfirmedBooking(null);
           onNavigate(path);
         }}
       />
       <main className="flex-1">{renderPage()}</main>
       <WebsiteFooter
-        cmsConfig={ecosystemState.cmsConfig}
-        theme={ecosystemState.publishedTheme}
-        portalRouteSlug={ecosystemState.systemSettings.portalRouteSlug}
+        cmsConfig={cmsConfig}
+        theme={theme}
+        portalRouteSlug={portalRouteSlug}
         onNavigate={onNavigate}
       />
     </div>

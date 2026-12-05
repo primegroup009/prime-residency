@@ -31,10 +31,13 @@ export interface PropertyRecord {
   furnished: boolean;
   amenities: string[];
   summary: string;
+  seoTitle?: string | null;
+  seoDescription?: string | null;
   description: string;
   heroImage: string;
   galleryImages: string[];
   isActive: boolean;
+  archivedAt?: string | null;
   updatedAt: string;
 }
 

@@ -9,14 +9,22 @@ import type {
 const RESERVED_PUBLIC_SLUGS = new Set([
   '/',
   '/about',
+  '/about-us',
   '/apartments',
   '/rooms',
   '/offers',
+  '/special-offers',
   '/gallery',
   '/booking',
+  '/online-booking',
+  '/booking-confirmation',
   '/contact',
+  '/contact-us',
   '/terms',
+  '/terms-of-service',
   '/facilities',
+  '/properties',
+  '/property',
   '/desktop',
   '/portal',
 ]);
@@ -250,15 +258,23 @@ export function computeThemeCssVars(theme: CmsThemeConfig): Record<string, strin
   };
 }
 
-export function buildSitemapXml(cmsConfig: CmsSiteConfig, origin = 'https://primeexecutiveresidency.com'): string {
+export function buildSitemapXml(
+  cmsConfig: CmsSiteConfig,
+  origin = 'https://primeexecutiveresidency.com',
+  propertySlugs: string[] = []
+): string {
   const baseUrl = origin.replace(/\/+$/, '');
   const visiblePages = cmsConfig.seo.pages.filter((p) => !p.noIndex && !cmsConfig.seo.globalNoIndex);
-  const entries = visiblePages
-    .map(
-      (page) =>
-        `  <url>\n    <loc>${baseUrl}${page.routePath === '/' ? '' : page.routePath}</loc>\n    <changefreq>weekly</changefreq>\n  </url>`
-    )
-    .join('\n');
+  const pageEntries = visiblePages.map(
+    (page) =>
+      `  <url>\n    <loc>${baseUrl}${page.routePath === '/' ? '' : page.routePath}</loc>\n    <changefreq>weekly</changefreq>\n  </url>`
+  );
+  const propEntries = cmsConfig.seo.globalNoIndex
+    ? []
+    : propertySlugs.map(
+        (slug) =>
+          `  <url>\n    <loc>${baseUrl}/properties/${slug}</loc>\n    <changefreq>weekly</changefreq>\n  </url>`
+      );
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</urlset>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...pageEntries, ...propEntries].join('\n')}\n</urlset>`;
 }

@@ -72,3 +72,25 @@ export interface SecurityDepositRecord {
   receivedAccountId: number;
   createdAt: string;
 }
+
+export interface VendorRecord {
+  id: number;
+  name: string;
+  category: string;
+  phone: string;
+  bankDetails: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface FinanceReportsSummary {
+  rentIncomePkr: number;
+  otherIncomePkr: number;
+  totalOperatingRevenuePkr: number;
+  operatingExpensesPkr: number;
+  netOperatingProfitPkr: number;
+  operationalCashBankPkr: number;
+  securityLiabilityBalancePkr: number;
+  heldRefundableDepositsPkr: number;
+  outstandingReceivablesPkr: number;
+}

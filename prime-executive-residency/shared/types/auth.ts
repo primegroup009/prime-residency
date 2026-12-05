@@ -23,7 +23,8 @@ export type PermissionKey =
   | 'cms.deploy'
   | 'cms.rollback'
   | 'backups.manage'
-  | 'settings.manage';
+  | 'settings.manage'
+  | 'inquiries.manage';
 
 export interface RoleDefinition {
   id: number;
@@ -50,6 +51,7 @@ export interface StaffUser {
 export interface SystemSettings {
   portalRouteSlug: string;
   sessionTtlMinutes: number;
+  idleTimeoutMinutes?: number;
   maxFailedLoginAttempts: number;
   lockoutMinutes: number;
 }

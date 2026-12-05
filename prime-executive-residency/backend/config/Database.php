@@ -14,10 +14,19 @@ final class Env
 
     public static function load(string $envPath): void
     {
-        if (!is_file($envPath)) {
+        $candidates = [$envPath, dirname(__DIR__, 2) . '/.env'];
+        $target = null;
+        foreach ($candidates as $path) {
+            if ($path !== '' && is_file($path) && is_readable($path)) {
+                $target = $path;
+                break;
+            }
+        }
+        if ($target === null) {
             return;
         }
-        $lines = file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+
+        $lines = file($target, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         if ($lines === false) {
             return;
         }
@@ -33,6 +42,11 @@ final class Env
                 self::$vars[$key] = $val;
             }
         }
+
+        if (strtolower(self::get('APP_ENV', 'production')) === 'production') {
+            @ini_set('display_errors', '0');
+            @ini_set('log_errors', '1');
+        }
     }
 
     public static function get(string $key, string $default = ''): string
@@ -44,6 +58,12 @@ final class Env
     {
         $raw = strtolower(self::get($key, $default ? 'true' : 'false'));
         return in_array($raw, ['1', 'true', 'yes', 'on'], true);
+    }
+
+    public static function int(string $key, int $default = 0): int
+    {
+        $raw = self::get($key, (string) $default);
+        return is_numeric($raw) ? (int) $raw : $default;
     }
 }
 
@@ -71,12 +91,15 @@ final class Database
         $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=%s', $host, $port, $dbName, $charset);
 
         try {
-            self::$pdo = new PDO($dsn, $user, $pass, [
+            $pdo = new PDO($dsn, $user, $pass, [
                 PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                 PDO::ATTR_EMULATE_PREPARES => false,
             ]);
-        } catch (PDOException $e) {
+            $pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");
+            $pdo->exec("SET time_zone = '+00:00'");
+            self::$pdo = $pdo;
+        } catch (PDOException) {
             throw new RuntimeException('Unable to connect to MySQL/MariaDB database.');
         }
 

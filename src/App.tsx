@@ -3,199 +3,320 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookingWebsiteApp } from '../prime-executive-residency/apps/booking-website/src/BookingWebsiteApp';
 import { ManagementPortalApp } from '../prime-executive-residency/apps/management-portal/src/ManagementPortalApp';
-import type { PublicBookingRequestPayload } from '../prime-executive-residency/shared/types';
 import {
-  authenticateStaffLogin,
-  claimSuperAdminPassword,
-  isSessionActiveForActor,
-  loadEcosystemState,
-  logoutSessionInState,
-  saveEcosystemState,
-  submitPublicBookingInState,
-  type ResidencyEcosystemState,
-} from '../prime-executive-residency/shared/services/residencyStore';
+  DEFAULT_PORTAL_ROUTE_SLUG,
+  INITIAL_CMS_CONFIG,
+  INITIAL_PROPERTIES,
+  INITIAL_THEME_CONFIG,
+} from '../prime-executive-residency/shared/data/initialInventory';
+import {
+  ApiClientError,
+  apiClient,
+  type AuthenticatedStaffSession,
+} from '../prime-executive-residency/shared/services/apiClient';
+import type {
+  CmsMediaItem,
+  CmsRedirectRule,
+  CmsSiteConfig,
+  CmsThemeConfig,
+  GuestReviewRecord,
+  PropertyRecord,
+  SeasonalOfferRecord,
+} from '../prime-executive-residency/shared/types';
+import { isOfferCurrentlyActive } from '../prime-executive-residency/shared/utilities/offers';
+import {
+  applyClientSeoHead,
+  buildPageSeoMetadata,
+  buildStructuredDataGraph,
+  classifyPublicRoute,
+  normalizePathname,
+  resolveLegacyRedirect,
+} from '../prime-executive-residency/shared/utilities/seo';
 
-function readHashRoute(): string {
+function readInitialPathname(): string {
   if (typeof window === 'undefined') return '/';
-  const raw = window.location.hash.replace(/^#/, '').split('?')[0];
-  const normalized = raw.startsWith('/') ? raw : `/${raw}`;
-  return normalized.length > 1 ? normalized.replace(/\/+$/, '') : '/';
-}
-
-function setMetaContent(selector: string, content: string): void {
-  const el = document.querySelector<HTMLMetaElement>(selector);
-  if (el && content) {
-    el.content = content;
+  if (window.location.hash && window.location.hash.startsWith('#/')) {
+    const cleanFromHash = normalizePathname(window.location.hash);
+    window.history.replaceState(null, '', cleanFromHash);
+    return cleanFromHash;
   }
+  return normalizePathname(window.location.pathname);
 }
 
 export default function App() {
-  const [ecosystemState, setEcosystemState] = useState<ResidencyEcosystemState>(() =>
-    loadEcosystemState()
-  );
-  const [route, setRoute] = useState<string>(() => readHashRoute());
+  const [pathname, setPathname] = useState<string>(() => readInitialPathname());
+  const [portalRouteSlug, setPortalRouteSlug] = useState<string>(DEFAULT_PORTAL_ROUTE_SLUG);
+  const [isBackendPortalMatch, setIsBackendPortalMatch] = useState<boolean>(false);
+  const [setupPending, setSetupPending] = useState<boolean>(false);
+  const [backendOffline, setBackendOffline] = useState<boolean>(false);
 
-  // Session authentication kept strictly in React JS memory (never localStorage/sessionStorage)
-  const [authenticatedEmail, setAuthenticatedEmail] = useState<string | null>(null);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [cmsConfig, setCmsConfig] = useState<CmsSiteConfig>(INITIAL_CMS_CONFIG);
+  const [theme, setTheme] = useState<CmsThemeConfig>(INITIAL_THEME_CONFIG);
+  const [properties, setProperties] = useState<PropertyRecord[]>(INITIAL_PROPERTIES);
+  const [reviews, setReviews] = useState<GuestReviewRecord[]>([]);
+  const [seasonalOffers, setSeasonalOffers] = useState<SeasonalOfferRecord[]>([]);
+  const [dynamicRedirects, setDynamicRedirects] = useState<CmsRedirectRule[]>([]);
 
-  useEffect(() => {
-    saveEcosystemState(ecosystemState);
-  }, [ecosystemState]);
+  const [staffSession, setStaffSession] = useState<AuthenticatedStaffSession | null>(null);
+  const [sessionCheckedForRoute, setSessionCheckedForRoute] = useState<boolean>(false);
 
-  useEffect(() => {
-    const onHashChange = () => setRoute(readHashRoute());
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+  const loadPublicData = useCallback(async () => {
+    const [siteRes, propsRes, revsRes, offersRes] = await Promise.allSettled([
+      apiClient.getPublicSite(),
+      apiClient.getPublicProperties(),
+      apiClient.getPublicReviews(),
+      apiClient.getPublicOffers(),
+    ]);
+
+    let offlineDetected = false;
+
+    if (siteRes.status === 'fulfilled') {
+      const siteData = siteRes.value;
+      if (siteData.siteConfig) {
+        const mergedMedia: CmsMediaItem[] =
+          siteData.media.length > 0 ? siteData.media : siteData.siteConfig.mediaLibrary ?? INITIAL_CMS_CONFIG.mediaLibrary;
+        setCmsConfig({
+          ...INITIAL_CMS_CONFIG,
+          ...siteData.siteConfig,
+          mediaLibrary: mergedMedia,
+          seo: {
+            ...INITIAL_CMS_CONFIG.seo,
+            ...(siteData.siteConfig.seo ?? {}),
+            redirects: siteData.redirects.length > 0 ? siteData.redirects : siteData.siteConfig.seo?.redirects ?? INITIAL_CMS_CONFIG.seo.redirects,
+          },
+        });
+      } else if (siteData.media.length > 0 || siteData.redirects.length > 0) {
+        setCmsConfig((prev) => ({
+          ...prev,
+          mediaLibrary: siteData.media.length > 0 ? siteData.media : prev.mediaLibrary,
+          seo: {
+            ...prev.seo,
+            redirects: siteData.redirects.length > 0 ? siteData.redirects : prev.seo.redirects,
+          },
+        }));
+      }
+      if (siteData.theme) {
+        setTheme(siteData.theme);
+      }
+      if (siteData.redirects.length > 0) {
+        setDynamicRedirects(siteData.redirects);
+      }
+    } else if (siteRes.reason instanceof ApiClientError && siteRes.reason.isNetworkError) {
+      offlineDetected = true;
+    }
+
+    if (propsRes.status === 'fulfilled' && propsRes.value.length > 0) {
+      setProperties(propsRes.value);
+    } else if (propsRes.status === 'rejected' && propsRes.reason instanceof ApiClientError && propsRes.reason.isNetworkError) {
+      offlineDetected = true;
+    }
+
+    if (revsRes.status === 'fulfilled') {
+      setReviews(revsRes.value);
+    }
+
+    if (offersRes.status === 'fulfilled') {
+      setSeasonalOffers(offersRes.value);
+    }
+
+    setBackendOffline(offlineDetected);
   }, []);
 
-  const portalSlug = ecosystemState.systemSettings.portalRouteSlug.toLowerCase();
-  const isPortalRoute = route.toLowerCase() === portalSlug;
-
-  // Apply CMS-configured internal redirects on public website routes
   useEffect(() => {
-    if (isPortalRoute) return;
-    const match = ecosystemState.cmsConfig.seo.redirects.find(
-      (r) => r.fromPath.toLowerCase() === route.toLowerCase()
-    );
-    if (match && match.toPath !== route) {
-      window.location.hash = `#${match.toPath}`;
-      setRoute(match.toPath);
-    }
-  }, [route, isPortalRoute, ecosystemState.cmsConfig.seo.redirects]);
+    void loadPublicData();
+  }, [loadPublicData]);
 
-  // Verify active session expiry & revocation
-  const sessionValid = isSessionActiveForActor(
-    ecosystemState,
-    authenticatedEmail,
-    activeSessionId
+  useEffect(() => {
+    const onPopState = () => {
+      setPathname(normalizePathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Verify whether the current URL is the hidden Management Portal route
+  useEffect(() => {
+    let cancelled = false;
+    const clean = normalizePathname(pathname);
+
+    (async () => {
+      try {
+        const entry = await apiClient.checkPortalEntry(clean);
+        if (cancelled) return;
+        setIsBackendPortalMatch(entry.isPortalRoute);
+        setSetupPending(entry.setupPending);
+        setBackendOffline(false);
+        if (entry.isPortalRoute) {
+          setPortalRouteSlug(clean);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const offline = err instanceof ApiClientError && err.isNetworkError;
+        if (offline) {
+          setBackendOffline(true);
+        }
+        setIsBackendPortalMatch(clean.toLowerCase() === portalRouteSlug.toLowerCase());
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname, portalRouteSlug]);
+
+  const isPortalView =
+    isBackendPortalMatch ||
+    normalizePathname(pathname).toLowerCase() === portalRouteSlug.toLowerCase();
+
+  // Apply legacy and CMS-configured internal redirects on public website routes
+  const legacyResolution = useMemo(
+    () => (isPortalView ? { redirectTo: null, cleanPath: normalizePathname(pathname) } : resolveLegacyRedirect(pathname, dynamicRedirects)),
+    [isPortalView, pathname, dynamicRedirects]
   );
 
-  // Sync dynamic document title, SEO meta tags, favicon, robots, and Schema.org JSON-LD
   useEffect(() => {
-    if (isPortalRoute) {
-      document.title = `Management Portal — ${ecosystemState.cmsConfig.siteName}`;
-      setMetaContent('meta[name="robots"]', 'noindex, nofollow');
+    if (!isPortalView && legacyResolution.redirectTo && legacyResolution.redirectTo !== pathname) {
+      window.history.replaceState(null, '', legacyResolution.redirectTo);
+      setPathname(legacyResolution.redirectTo);
+    }
+  }, [isPortalView, legacyResolution.redirectTo, pathname]);
+
+  // Restore existing authenticated PHP session cookie when visiting the portal route
+  useEffect(() => {
+    if (!isPortalView) {
+      setSessionCheckedForRoute(false);
       return;
     }
+    if (staffSession || sessionCheckedForRoute) return;
 
-    const seo = ecosystemState.cmsConfig.seo;
-    const pageMeta =
-      seo.pages.find((p) => p.routePath === route) ??
-      seo.pages.find((p) => p.routePath === '/');
+    let cancelled = false;
+    (async () => {
+      try {
+        const me = await apiClient.getMe();
+        if (cancelled) return;
+        setStaffSession(me);
+        if (me.securityPolicy?.portalRouteSlug) {
+          setPortalRouteSlug(me.securityPolicy.portalRouteSlug);
+        }
+      } catch {
+        // Unauthenticated or PHP backend offline in static Vite preview
+      } finally {
+        if (!cancelled) setSessionCheckedForRoute(true);
+      }
+    })();
 
-    const title = pageMeta?.title || `${ecosystemState.cmsConfig.siteName} — ${ecosystemState.cmsConfig.tagline}`;
-    const desc = pageMeta?.metaDescription || ecosystemState.cmsConfig.heroSubtitle;
-    const robots = seo.globalNoIndex || pageMeta?.noIndex ? 'noindex, nofollow' : 'index, follow';
+    return () => {
+      cancelled = true;
+    };
+  }, [isPortalView, staffSession, sessionCheckedForRoute]);
 
-    document.title = title;
-    setMetaContent('meta[name="description"]', desc);
-    setMetaContent('meta[name="robots"]', robots);
-    setMetaContent('meta[property="og:title"]', pageMeta?.ogTitle || title);
-    setMetaContent('meta[property="og:description"]', pageMeta?.ogDescription || desc);
-    if (pageMeta?.ogImage) {
-      setMetaContent('meta[property="og:image"]', pageMeta.ogImage);
-    }
+  const activeCleanPath = legacyResolution.redirectTo ?? legacyResolution.cleanPath;
+
+  const routeMatch = useMemo(
+    () => classifyPublicRoute(activeCleanPath, properties),
+    [activeCleanPath, properties]
+  );
+
+  const publishedReviews = useMemo(
+    () => reviews.filter((r) => r.isApproved && r.isPublished),
+    [reviews]
+  );
+
+  const activeOffers = useMemo(() => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    return seasonalOffers.filter((o) => isOfferCurrentlyActive(o, todayIso));
+  }, [seasonalOffers]);
+
+  // Sync dynamic SEO meta tags, canonical link, robots directive, favicon, and JSON-LD
+  useEffect(() => {
+    const origin =
+      typeof window !== 'undefined' && window.location.hostname !== 'localhost'
+        ? window.location.origin
+        : undefined;
+
+    const meta = buildPageSeoMetadata({
+      routeMatch,
+      cleanPath: activeCleanPath,
+      cmsConfig,
+      isPortalView,
+      origin,
+    });
+    const structured = buildStructuredDataGraph({
+      cmsConfig,
+      meta,
+      routeMatch,
+      publishedReviews,
+      activeOffers,
+      origin,
+    });
+    applyClientSeoHead(meta, structured);
 
     const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (iconLink && ecosystemState.cmsConfig.faviconPath) {
-      iconLink.href = ecosystemState.cmsConfig.faviconPath;
+    if (iconLink && cmsConfig.faviconPath) {
+      iconLink.href = cmsConfig.faviconPath;
     }
+  }, [routeMatch, activeCleanPath, cmsConfig, isPortalView, publishedReviews, activeOffers]);
 
-    const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-    if (canonical && pageMeta?.canonicalUrl) {
-      canonical.href = `${window.location.origin}/#${pageMeta.canonicalUrl}`;
+  const navigate = useCallback((nextPath: string) => {
+    const normalized = normalizePathname(nextPath);
+    if (typeof window !== 'undefined' && window.location.pathname !== normalized) {
+      window.history.pushState(null, '', normalized);
     }
-
-    const ldEl = document.querySelector<HTMLScriptElement>('script[type="application/ld+json"]');
-    if (ldEl) {
-      ldEl.textContent = JSON.stringify({
-        '@context': 'https://schema.org',
-        '@type': 'LodgingBusiness',
-        name: ecosystemState.cmsConfig.siteName,
-        slogan: ecosystemState.cmsConfig.tagline,
-        telephone: ecosystemState.cmsConfig.contactPhone,
-        email: ecosystemState.cmsConfig.contactEmail,
-        address: {
-          '@type': 'PostalAddress',
-          streetAddress: ecosystemState.cmsConfig.addressLine,
-          addressLocality: 'Rawalpindi',
-          addressCountry: 'PK',
-        },
-      });
+    setPathname(normalized);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [route, isPortalRoute, ecosystemState.cmsConfig]);
+  }, []);
 
-  const navigate = (nextPath: string) => {
-    const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
-    window.location.hash = `#${normalized}`;
-    setRoute(normalized);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleCreateBooking = (payload: PublicBookingRequestPayload) => {
-    const res = submitPublicBookingInState(ecosystemState, payload);
-    if (res.ok) {
-      setEcosystemState(res.nextState);
-      return { ok: true as const, booking: res.booking };
+  const handleLogout = useCallback(async () => {
+    try {
+      await apiClient.logout();
+    } catch {
+      // Clear client session state even if network dropped
     }
-    return { ok: false as const, errors: res.errors };
-  };
+    setStaffSession(null);
+  }, []);
 
-  const handleClaimSuperAdmin = async (email: string, password: string) => {
-    const res = await claimSuperAdminPassword(ecosystemState, email, password);
-    if (res.ok) {
-      setEcosystemState(res.nextState);
-      setAuthenticatedEmail(email.trim().toLowerCase());
-      setActiveSessionId(res.sessionId);
-      return { ok: true as const };
-    }
-    return { ok: false as const, message: res.message };
-  };
-
-  const handleLogin = async (email: string, password: string) => {
-    const res = await authenticateStaffLogin(ecosystemState, email, password);
-    setEcosystemState(res.nextState);
-    if (res.ok) {
-      setAuthenticatedEmail(email.trim().toLowerCase());
-      setActiveSessionId(res.sessionId);
-      return { ok: true as const };
-    }
-    return { ok: false as const, message: res.message };
-  };
-
-  const handleLogout = () => {
-    if (authenticatedEmail) {
-      setEcosystemState((prev) => logoutSessionInState(prev, authenticatedEmail, activeSessionId));
-    }
-    setAuthenticatedEmail(null);
-    setActiveSessionId(null);
-  };
-
-  if (isPortalRoute) {
+  if (isPortalView) {
     return (
       <ManagementPortalApp
-        ecosystemState={ecosystemState}
-        isAuthenticated={sessionValid}
-        authenticatedEmail={sessionValid ? authenticatedEmail : null}
-        onClaimSuperAdmin={handleClaimSuperAdmin}
-        onLogin={handleLogin}
+        portalRouteSlug={portalRouteSlug}
+        setupPending={setupPending}
+        backendOffline={backendOffline}
+        session={staffSession}
+        officialLogoPath={cmsConfig.officialLogoPath}
+        onSessionEstablished={(nextSession) => {
+          setStaffSession(nextSession);
+          setSetupPending(false);
+          if (nextSession.securityPolicy?.portalRouteSlug) {
+            setPortalRouteSlug(nextSession.securityPolicy.portalRouteSlug);
+          }
+        }}
         onLogout={handleLogout}
-        onUpdateState={(updater) => setEcosystemState((prev) => updater(prev))}
         onNavigate={navigate}
+        onPublicDataChanged={loadPublicData}
+        onPortalSlugChanged={(nextSlug) => {
+          setPortalRouteSlug(nextSlug);
+          navigate(nextSlug);
+        }}
       />
     );
   }
 
   return (
     <BookingWebsiteApp
-      ecosystemState={ecosystemState}
-      activePath={route}
+      cmsConfig={cmsConfig}
+      theme={theme}
+      properties={properties}
+      reviews={reviews}
+      seasonalOffers={seasonalOffers}
+      portalRouteSlug={portalRouteSlug}
+      activePath={activeCleanPath}
+      routeMatch={routeMatch}
       onNavigate={navigate}
-      onCreateBooking={handleCreateBooking}
     />
   );
 }

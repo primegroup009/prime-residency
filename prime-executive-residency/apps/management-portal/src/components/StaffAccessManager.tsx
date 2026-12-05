@@ -12,101 +12,52 @@ import {
   UserPlus,
   XCircle,
 } from 'lucide-react';
-import type { PermissionKey, StaffUser } from '../../../../shared/types';
+import type { AuthSessionInfo, RoleDefinition, StaffUser } from '../../../../shared/types';
+import { ApiClientError, apiClient } from '../../../../shared/services/apiClient';
 import {
+  assertNotLastSuperAdminRemoval,
   countActiveSuperAdmins,
   getActorEffectivePermissions,
 } from '../../../../shared/services/rbacEnforcement';
-import {
-  createStaffMemberInState,
-  deleteStaffMemberInState,
-  revokeSessionInState,
-  toggleStaffActiveInState,
-  updateStaffMemberInState,
-  type ResidencyEcosystemState,
-} from '../../../../shared/services/residencyStore';
+import { validateEmail, validatePasswordStrength } from '../../../../shared/validation/validators';
 
 interface StaffAccessManagerProps {
-  ecosystemState: ResidencyEcosystemState;
-  authenticatedEmail: string | null;
+  staffUsers: StaffUser[];
+  roles: RoleDefinition[];
+  sessions: AuthSessionInfo[];
   canManageUsers: boolean;
   canRevokeSessions: boolean;
-  onUpdateState: (updater: (prev: ResidencyEcosystemState) => ResidencyEcosystemState) => void;
+  onReloadStaffAndSessions: () => Promise<void>;
 }
 
-const PERMISSION_GROUPS: Array<{ group: string; keys: Array<{ key: PermissionKey; label: string }> }> = [
-  {
-    group: 'Operations & Properties',
-    keys: [
-      { key: 'properties.view', label: 'View Properties' },
-      { key: 'properties.manage', label: 'Edit / Toggle Properties' },
-      { key: 'bookings.view', label: 'View Bookings' },
-      { key: 'bookings.create', label: 'Create Bookings' },
-      { key: 'bookings.approve', label: 'Approve / Check-In / Out' },
-      { key: 'bookings.verify_payment', label: 'Verify Payment Receipts' },
-      { key: 'customers.view', label: 'View Customers' },
-      { key: 'customers.manage', label: 'Manage Customers' },
-    ],
-  },
-  {
-    group: 'Finance & Security Deposits',
-    keys: [
-      { key: 'finance.view_ledger', label: 'View Ledger' },
-      { key: 'finance.record_receipt', label: 'Record Receipts' },
-      { key: 'finance.record_expense', label: 'Record Expenses' },
-      { key: 'finance.transfer_accounts', label: 'Account Transfers' },
-      { key: 'finance.approve_refunds', label: 'Approve Security Refunds' },
-      { key: 'finance.approve_high_value', label: 'High-Value Approval' },
-    ],
-  },
-  {
-    group: 'Website Control, Theme & SEO',
-    keys: [
-      { key: 'cms.edit', label: 'Edit Website Content, Media, SEO' },
-      { key: 'theme.manage', label: 'Customize & Publish Theme' },
-      { key: 'cms.deploy', label: 'Publish & Export Website Package' },
-      { key: 'cms.rollback', label: 'Restore Version Snapshots' },
-    ],
-  },
-  {
-    group: 'Security, Staff & Settings',
-    keys: [
-      { key: 'users.manage', label: 'Manage Staff Accounts' },
-      { key: 'roles.manage', label: 'Assign Roles & Permissions' },
-      { key: 'sessions.revoke', label: 'Revoke Active Sessions' },
-      { key: 'audit.view', label: 'View Audit Trail' },
-      { key: 'backups.manage', label: 'Export System Backups' },
-      { key: 'settings.manage', label: 'Configure Portal URL & Policies' },
-    ],
-  },
-];
-
 export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
-  ecosystemState,
-  authenticatedEmail,
+  staffUsers,
+  roles,
+  sessions,
   canManageUsers,
   canRevokeSessions,
-  onUpdateState,
+  onReloadStaffAndSessions,
 }) => {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mustChangePassword, setMustChangePassword] = useState(true);
   const [showPass, setShowPass] = useState(false);
   const [selectedRoles, setSelectedRoles] = useState<string[]>(['cms_publisher']);
-  const [directPerms, setDirectPerms] = useState<PermissionKey[]>([]);
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const activeSuperCount = countActiveSuperAdmins(ecosystemState.staffUsers);
+  const activeSuperCount = countActiveSuperAdmins(staffUsers);
 
   const resetForm = () => {
     setEditingId(null);
     setFullName('');
     setEmail('');
     setPassword('');
+    setMustChangePassword(true);
     setSelectedRoles(['cms_publisher']);
-    setDirectPerms([]);
   };
 
   const startEdit = (user: StaffUser) => {
@@ -117,7 +68,6 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
     setEmail(user.email);
     setPassword('');
     setSelectedRoles(user.roles);
-    setDirectPerms(user.directPermissions);
   };
 
   const toggleRole = (slug: string) => {
@@ -126,85 +76,149 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
     );
   };
 
-  const toggleDirectPerm = (key: PermissionKey) => {
-    setDirectPerms((prev) =>
-      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
-    );
-  };
-
   const handleSaveStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     setNotice(null);
     setError(null);
 
+    if (!canManageUsers) {
+      setError('Forbidden: requires users.manage permission.');
+      return;
+    }
+
+    if (fullName.trim().length < 2) {
+      setError('Full name must be at least 2 characters.');
+      return;
+    }
+    if (selectedRoles.length === 0) {
+      setError('Select at least one role for the staff member.');
+      return;
+    }
+
     if (editingId !== null) {
-      const res = await updateStaffMemberInState(ecosystemState, authenticatedEmail, editingId, {
-        fullName,
+      const targetUser = staffUsers.find((u) => u.id === editingId);
+      if (targetUser && !selectedRoles.includes('super_admin')) {
+        const superCheck = assertNotLastSuperAdminRemoval(
+          staffUsers,
+          editingId,
+          'remove_super_admin'
+        );
+        if (!superCheck.ok) {
+          setError(superCheck.message);
+          return;
+        }
+      }
+
+      setSaving(true);
+      try {
+        await apiClient.updateStaffUser(editingId, {
+          fullName: fullName.trim(),
+          roles: selectedRoles,
+          isActive: targetUser?.isActive ?? true,
+        });
+        await onReloadStaffAndSessions();
+        setNotice('Staff member account and role assignments updated.');
+        resetForm();
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Unable to update staff account.');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    if (!validateEmail(email)) {
+      setError('Enter a valid staff email address.');
+      return;
+    }
+    const pwCheck = validatePasswordStrength(password);
+    if (!pwCheck.valid) {
+      setError(pwCheck.reason ?? 'Password does not meet security requirements.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await apiClient.createStaffUser({
+        email: email.trim().toLowerCase(),
+        fullName: fullName.trim(),
+        password,
         roles: selectedRoles,
-        directPermissions: directPerms,
-        newPassword: password || undefined,
+        mustChangePassword,
       });
-      if (!res.ok) {
-        setError(res.message);
+      await onReloadStaffAndSessions();
+      setNotice(`Staff account created for ${email.trim().toLowerCase()}.`);
+      resetForm();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to create staff account.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleActive = async (user: StaffUser) => {
+    setNotice(null);
+    setError(null);
+    if (!canManageUsers) {
+      setError('Forbidden: requires users.manage permission.');
+      return;
+    }
+    if (user.isActive) {
+      const check = assertNotLastSuperAdminRemoval(staffUsers, user.id, 'deactivate');
+      if (!check.ok) {
+        setError(check.message);
         return;
       }
-      onUpdateState(() => res.nextState);
-      setNotice('Staff member account and permissions updated.');
-      resetForm();
-      return;
     }
-
-    const res = await createStaffMemberInState(ecosystemState, authenticatedEmail, {
-      fullName,
-      email,
-      password,
-      roles: selectedRoles,
-      directPermissions: directPerms,
-    });
-    if (!res.ok) {
-      setError(res.message);
-      return;
+    try {
+      await apiClient.updateStaffUser(user.id, {
+        fullName: user.fullName,
+        roles: user.roles,
+        isActive: !user.isActive,
+      });
+      await onReloadStaffAndSessions();
+      setNotice(`Staff account ${user.email} is now ${!user.isActive ? 'active' : 'deactivated'}.`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to update staff status.');
     }
-    onUpdateState(() => res.nextState);
-    setNotice(`Staff account created for ${res.createdUser.email}. They can now sign in with their credentials.`);
-    resetForm();
   };
 
-  const handleToggleActive = (userId: number) => {
+  const handleDeleteUser = async (user: StaffUser) => {
     setNotice(null);
     setError(null);
-    const res = toggleStaffActiveInState(ecosystemState, authenticatedEmail, userId);
-    if (!res.ok) {
-      setError(res.message);
+    if (!canManageUsers) {
+      setError('Forbidden: requires users.manage permission.');
       return;
     }
-    onUpdateState(() => res.nextState);
-    setNotice('Staff activation status updated.');
+    const check = assertNotLastSuperAdminRemoval(staffUsers, user.id, 'delete');
+    if (!check.ok) {
+      setError(check.message);
+      return;
+    }
+    try {
+      await apiClient.deleteStaffUser(user.id);
+      await onReloadStaffAndSessions();
+      if (editingId === user.id) resetForm();
+      setNotice(`Staff account ${user.email} removed.`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to delete staff account.');
+    }
   };
 
-  const handleDeleteUser = (userId: number) => {
+  const handleRevokeSession = async (sessionId: string) => {
     setNotice(null);
     setError(null);
-    const res = deleteStaffMemberInState(ecosystemState, authenticatedEmail, userId);
-    if (!res.ok) {
-      setError(res.message);
+    if (!canRevokeSessions) {
+      setError('Forbidden: requires sessions.revoke permission.');
       return;
     }
-    onUpdateState(() => res.nextState);
-    if (editingId === userId) resetForm();
-    setNotice('Staff account removed.');
-  };
-
-  const handleRevokeSession = (sessionId: string) => {
-    setNotice(null);
-    setError(null);
-    const res = revokeSessionInState(ecosystemState, authenticatedEmail, sessionId);
-    if (!res.ok) {
-      setError(res.message);
-      return;
+    try {
+      await apiClient.revokeSession(sessionId);
+      await onReloadStaffAndSessions();
+      setNotice(`Session ${sessionId} revoked.`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to revoke session.');
     }
-    onUpdateState(() => res.nextState);
-    setNotice(`Session ${sessionId} revoked.`);
   };
 
   return (
@@ -258,7 +272,7 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
               id="staff-name"
               type="text"
               required
-              disabled={!canManageUsers}
+              disabled={!canManageUsers || saving}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Staff member full name"
@@ -274,7 +288,7 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
               id="staff-email"
               type="email"
               required
-              disabled={!canManageUsers || editingId !== null}
+              disabled={!canManageUsers || editingId !== null || saving}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="staff@primeexecutiveresidency.com"
@@ -282,42 +296,54 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
             />
           </div>
 
-          <div>
-            <label htmlFor="staff-pass" className="block text-xs font-medium text-slate-600 mb-1">
-              {editingId !== null
-                ? 'Reset Password (leave blank to keep current)'
-                : 'Initial Password (12+ chars, upper/lower/digit) *'}
-            </label>
-            <div className="relative">
-              <input
-                id="staff-pass"
-                type={showPass ? 'text' : 'password'}
-                required={editingId === null}
-                disabled={!canManageUsers}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimum 12 strong characters"
-                className="w-full rounded-md border border-slate-300 py-2 pl-3 pr-9 text-sm disabled:bg-slate-50"
-              />
-              <button
-                type="button"
-                aria-label={showPass ? 'Hide password' : 'Show password'}
-                onClick={() => setShowPass((p) => !p)}
-                className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500"
-              >
-                {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
-          </div>
+          {editingId === null && (
+            <>
+              <div>
+                <label htmlFor="staff-pass" className="block text-xs font-medium text-slate-600 mb-1">
+                  Initial Password (12+ chars, upper/lower/digit) *
+                </label>
+                <div className="relative">
+                  <input
+                    id="staff-pass"
+                    type={showPass ? 'text' : 'password'}
+                    required
+                    disabled={!canManageUsers || saving}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimum 12 strong characters"
+                    className="w-full rounded-md border border-slate-300 py-2 pl-3 pr-9 text-sm disabled:bg-slate-50"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPass ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPass((p) => !p)}
+                    className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500"
+                  >
+                    {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  disabled={!canManageUsers || saving}
+                  checked={mustChangePassword}
+                  onChange={(e) => setMustChangePassword(e.target.checked)}
+                />
+                <span>Require password change on first login</span>
+              </label>
+            </>
+          )}
 
           <div>
-            <p className="text-xs font-medium text-slate-600 mb-2">Assigned Roles</p>
-            <div className="space-y-1.5 rounded-md border border-slate-200 p-3">
-              {ecosystemState.roles.map((role) => (
+            <p className="text-xs font-medium text-slate-600 mb-2">Assigned RBAC Roles</p>
+            <div className="space-y-2 rounded-md border border-slate-200 p-3 max-h-72 overflow-y-auto">
+              {roles.map((role) => (
                 <label key={role.slug} className="flex items-start gap-2 text-xs">
                   <input
                     type="checkbox"
-                    disabled={!canManageUsers}
+                    disabled={!canManageUsers || saving}
                     checked={selectedRoles.includes(role.slug)}
                     onChange={() => toggleRole(role.slug)}
                     className="mt-0.5"
@@ -325,57 +351,38 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
                   <span>
                     <strong className="text-slate-900">{role.name}</strong>
                     <span className="block text-slate-500">{role.description}</span>
+                    <span className="block font-mono text-[10px] text-slate-400 mt-0.5">
+                      {role.permissions.length} permissions
+                    </span>
                   </span>
                 </label>
               ))}
             </div>
           </div>
 
-          <div>
-            <p className="text-xs font-medium text-slate-600 mb-2">
-              Granular Module Permission Overrides (Optional)
-            </p>
-            <div className="max-h-56 overflow-y-auto space-y-3 rounded-md border border-slate-200 p-3">
-              {PERMISSION_GROUPS.map((grp) => (
-                <div key={grp.group} className="space-y-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    {grp.group}
-                  </p>
-                  <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-                    {grp.keys.map((item) => (
-                      <label key={item.key} className="flex items-center gap-1.5 text-xs">
-                        <input
-                          type="checkbox"
-                          disabled={!canManageUsers}
-                          checked={directPerms.includes(item.key)}
-                          onChange={() => toggleDirectPerm(item.key)}
-                        />
-                        <span>{item.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
           <button
             type="submit"
-            disabled={!canManageUsers}
+            disabled={!canManageUsers || saving}
             className="flex w-full items-center justify-center gap-2 rounded-md bg-[#0F172A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1E293B] disabled:bg-slate-300"
           >
             <KeyRound className="h-3.5 w-3.5" />
-            <span>{editingId !== null ? 'Save Staff Updates' : 'Create Staff Account'}</span>
+            <span>
+              {saving
+                ? 'Saving...'
+                : editingId !== null
+                ? 'Save Staff Updates'
+                : 'Create Staff Account'}
+            </span>
           </button>
         </form>
 
-        {/* Staff Directory & Protection */}
+        {/* Staff Directory & Sessions */}
         <div className="space-y-6 xl:col-span-7">
           <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-semibold">
-                  Staff Accounts &amp; Role Assignments ({ecosystemState.staffUsers.length})
+                  Staff Accounts &amp; Role Assignments ({staffUsers.length})
                 </h2>
                 <p className="text-xs text-slate-500">
                   Last active Super Administrator protection is permanently enforced server-side.
@@ -388,12 +395,12 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
             </div>
 
             <div className="space-y-3">
-              {ecosystemState.staffUsers.map((user) => {
+              {staffUsers.map((user) => {
                 const isLastActiveSuper =
                   user.isActive &&
                   (user.isSuperAdmin || user.roles.includes('super_admin')) &&
                   activeSuperCount <= 1;
-                const effectiveCount = getActorEffectivePermissions(user, ecosystemState.roles).length;
+                const effectiveCount = getActorEffectivePermissions(user, roles).length;
 
                 return (
                   <div
@@ -427,7 +434,7 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-slate-600">
-                      <span>Roles: {user.roles.join(', ') || 'Custom'}</span>
+                      <span>Roles: {user.roles.join(', ') || 'None'}</span>
                       <span>·</span>
                       <span>{effectiveCount} effective permissions</span>
                       {user.lastLoginAt && (
@@ -457,7 +464,7 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
                             ? 'Last active Super Administrator cannot be deactivated'
                             : undefined
                         }
-                        onClick={() => handleToggleActive(user.id)}
+                        onClick={() => handleToggleActive(user)}
                         className="rounded border border-slate-300 px-2.5 py-1 font-medium hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         {user.isActive ? 'Deactivate' : 'Activate'}
@@ -471,7 +478,7 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
                             ? 'Last active Super Administrator cannot be deleted'
                             : undefined
                         }
-                        onClick={() => handleDeleteUser(user.id)}
+                        onClick={() => handleDeleteUser(user)}
                         className="inline-flex items-center gap-1 rounded border border-red-200 px-2.5 py-1 font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Trash2 className="h-3 w-3" />
@@ -484,7 +491,6 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
             </div>
           </div>
 
-          {/* Active Sessions Registry */}
           <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
             <h3 className="text-sm font-semibold">Staff Login Sessions</h3>
             <div className="overflow-x-auto">
@@ -499,11 +505,11 @@ export const StaffAccessManager: React.FC<StaffAccessManagerProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 tabular-nums">
-                  {ecosystemState.sessions.slice(0, 12).map((sess) => {
+                  {sessions.slice(0, 15).map((sess) => {
                     const active = !sess.revokedAt && Date.parse(sess.expiresAt) > Date.now();
                     return (
                       <tr key={sess.sessionId}>
-                        <td className="px-3 py-2 font-mono">{sess.sessionId}</td>
+                        <td className="px-3 py-2 font-mono">{sess.sessionId.slice(0, 12)}…</td>
                         <td className="px-3 py-2">{sess.email}</td>
                         <td className="px-3 py-2 text-slate-500">
                           {sess.issuedAt.slice(0, 16).replace('T', ' ')}

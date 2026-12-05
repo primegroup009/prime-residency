@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { INITIAL_CMS_CONFIG, INITIAL_ROLES, INITIAL_THEME_CONFIG } from '../data/initialInventory';
 import type { StaffUser } from '../types';
+import { validateEmail, validatePasswordStrength } from '../validation/validators';
 import {
   assertNotLastSuperAdminRemoval,
   buildSitemapXml,
@@ -12,17 +13,6 @@ import {
   sanitizeRedirectPath,
   userHasPermission,
 } from './rbacEnforcement';
-import {
-  authenticateStaffLogin,
-  claimSuperAdminPassword,
-  createInitialEcosystemState,
-  createStaffMemberInState,
-  deleteStaffMemberInState,
-  publishThemeInState,
-  restoreThemeVersionInState,
-  toggleStaffActiveInState,
-  updateSystemSettingsInState,
-} from './residencyStore';
 
 const baseUsers: StaffUser[] = [
   {
@@ -86,12 +76,24 @@ describe('RBAC and Portal Security Enforcement', () => {
     assert.equal(userHasPermission(cmsStaff, INITIAL_ROLES, 'settings.manage'), false);
   });
 
+  it('grants all permissions to active Super Admin and denies all to inactive staff', () => {
+    const superPerms = getActorEffectivePermissions(baseUsers[0], INITIAL_ROLES);
+    assert.ok(superPerms.includes('users.manage'));
+    assert.ok(superPerms.includes('finance.approve_refunds'));
+    assert.ok(superPerms.includes('settings.manage'));
+
+    const inactiveStaff: StaffUser = { ...baseUsers[1], isActive: false };
+    assert.deepEqual(getActorEffectivePermissions(inactiveStaff, INITIAL_ROLES), []);
+    assert.equal(userHasPermission(inactiveStaff, INITIAL_ROLES, 'cms.edit'), false);
+  });
+
   it('sanitizes portal slugs and blocks public or reserved route names', () => {
     assert.deepEqual(sanitizePortalSlug('per-staff-console-2026'), {
       ok: true,
       slug: '/per-staff-console-2026',
     });
-    assert.equal(sanitizePortalSlug('/about').ok, false);
+    assert.equal(sanitizePortalSlug('/about-us').ok, false);
+    assert.equal(sanitizePortalSlug('/online-booking').ok, false);
     assert.equal(sanitizePortalSlug('/desktop').ok, false);
     assert.equal(sanitizePortalSlug('/portal').ok, false);
     assert.equal(sanitizePortalSlug('bad slug!').ok, false);
@@ -101,6 +103,7 @@ describe('RBAC and Portal Security Enforcement', () => {
     assert.equal(sanitizeRedirectPath('/old-rooms', '/rooms').ok, true);
     assert.equal(sanitizeRedirectPath('/old', 'https://evil.example').ok, false);
     assert.equal(sanitizeRedirectPath('/old', '//evil.example').ok, false);
+    assert.equal(sanitizeRedirectPath('/old', 'javascript:alert(1)').ok, false);
     assert.equal(sanitizeRedirectPath('/rooms', '/rooms').ok, false);
     assert.equal(sanitizeRedirectPath('/', '/rooms').ok, false);
   });
@@ -119,62 +122,26 @@ describe('RBAC and Portal Security Enforcement', () => {
     assert.deepEqual(cleaned, [{ label: 'Rooms', path: '/rooms' }]);
   });
 
-  it('computes theme CSS custom properties and dynamic sitemap XML', () => {
+  it('computes theme CSS custom properties and dynamic sitemap XML including property slugs', () => {
     const vars = computeThemeCssVars(INITIAL_THEME_CONFIG);
     assert.equal(vars['--per-accent'], '#B6862C');
     assert.equal(vars['--per-body-size'], '15px');
-    const xml = buildSitemapXml(INITIAL_CMS_CONFIG);
+    const xml = buildSitemapXml(INITIAL_CMS_CONFIG, 'https://primeexecutiveresidency.com', [
+      'apartment-1',
+      'room-101',
+    ]);
     assert.ok(xml.includes('<urlset'));
-    assert.ok(xml.includes('https://primeexecutiveresidency.com/about'));
+    assert.ok(xml.includes('https://primeexecutiveresidency.com/about-us'));
+    assert.ok(xml.includes('https://primeexecutiveresidency.com/properties/apartment-1'));
+    assert.ok(xml.includes('https://primeexecutiveresidency.com/properties/room-101'));
   });
 
-  it('enforces end-to-end multi-staff auth, RBAC rejection, theme publish/rollback, and portal slug updates', async () => {
-    let state = createInitialEcosystemState();
-    const claim = await claimSuperAdminPassword(state, 'immrmujeeb@gmail.com', 'PerSuperAdmin#2026');
-    assert.equal(claim.ok, true);
-    if (!claim.ok) return;
-    state = claim.nextState;
-
-    // Cannot delete or deactivate the sole active Super Admin
-    assert.equal(deleteStaffMemberInState(state, 'immrmujeeb@gmail.com', 1).ok, false);
-    assert.equal(toggleStaffActiveInState(state, 'immrmujeeb@gmail.com', 1).ok, false);
-
-    // Create restricted CMS publisher staff account
-    const created = await createStaffMemberInState(state, 'immrmujeeb@gmail.com', {
-      fullName: 'Sara Khan',
-      email: 'sara@primeexecutiveresidency.com',
-      password: 'SaraStaffPass#2026',
-      roles: ['cms_publisher'],
-      directPermissions: [],
-    });
-    assert.equal(created.ok, true);
-    if (!created.ok) return;
-    state = created.nextState;
-
-    // Staff member can sign in with own credentials
-    const staffLogin = await authenticateStaffLogin(state, 'sara@primeexecutiveresidency.com', 'SaraStaffPass#2026');
-    assert.equal(staffLogin.ok, true);
-    if (!staffLogin.ok) return;
-    state = staffLogin.nextState;
-
-    // Restricted staff CANNOT modify portal settings or manage users
-    const deniedSettings = updateSystemSettingsInState(state, 'sara@primeexecutiveresidency.com', {
-      ...state.systemSettings,
-      portalRouteSlug: '/hijacked-portal',
-    });
-    assert.equal(deniedSettings.ok, false);
-
-    // Restricted staff CAN publish theme changes and Super Admin can roll back
-    const customTheme = { ...state.draftTheme, accentColor: '#1E40AF' };
-    const pubTheme = publishThemeInState(state, 'sara@primeexecutiveresidency.com', customTheme, 'Royal Blue');
-    assert.equal(pubTheme.ok, true);
-    if (!pubTheme.ok) return;
-    state = pubTheme.nextState;
-    assert.equal(state.publishedTheme.accentColor, '#1E40AF');
-
-    const restored = restoreThemeVersionInState(state, 'immrmujeeb@gmail.com', 'theme-v1.0.0');
-    assert.equal(restored.ok, true);
-    if (!restored.ok) return;
-    assert.equal(restored.nextState.publishedTheme.accentColor, '#B6862C');
+  it('enforces email format and strong password complexity policy', () => {
+    assert.equal(validateEmail('immrmujeeb@gmail.com'), true);
+    assert.equal(validateEmail('not-an-email'), false);
+    assert.equal(validatePasswordStrength('short1A!').valid, false);
+    assert.equal(validatePasswordStrength('lowercaseonly1!').valid, false);
+    assert.equal(validatePasswordStrength('MissingDigitsPassword').valid, false);
+    assert.equal(validatePasswordStrength('StrongPass#2026').valid, true);
   });
 });

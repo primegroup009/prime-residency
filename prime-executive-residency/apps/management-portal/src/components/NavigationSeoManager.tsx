@@ -9,7 +9,8 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
-import type { CmsNavItem, CmsPageSeoConfig, CmsSiteConfig } from '../../../../shared/types';
+import type { CmsNavItem, CmsPageSeoConfig, CmsSiteConfig, PropertyRecord } from '../../../../shared/types';
+import { ApiClientError, apiClient } from '../../../../shared/services/apiClient';
 import {
   buildSitemapXml,
   filterPublicNavLinks,
@@ -18,14 +19,16 @@ import {
 
 interface NavigationSeoManagerProps {
   draftCms: CmsSiteConfig;
+  properties: PropertyRecord[];
   portalRouteSlug: string;
   canEditCms: boolean;
   onChangeDraft: (next: CmsSiteConfig) => void;
-  onPublishNavSeoNow: (next: CmsSiteConfig, summary: string) => void;
+  onPublishNavSeoNow: (next: CmsSiteConfig, summary: string) => Promise<void>;
 }
 
 export const NavigationSeoManager: React.FC<NavigationSeoManagerProps> = ({
   draftCms,
+  properties,
   portalRouteSlug,
   canEditCms,
   onChangeDraft,
@@ -36,6 +39,7 @@ export const NavigationSeoManager: React.FC<NavigationSeoManagerProps> = ({
   const [socialPlatform, setSocialPlatform] = useState('');
   const [socialUrl, setSocialUrl] = useState('');
   const [showSitemapXml, setShowSitemapXml] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,7 +107,7 @@ export const NavigationSeoManager: React.FC<NavigationSeoManagerProps> = ({
     });
     setFromPath('');
     setToPath('/');
-    setNotice(`Redirect rule added: ${check.fromPath} → ${check.toPath}`);
+    setNotice(`Redirect rule added to draft: ${check.fromPath} → ${check.toPath}`);
   };
 
   const handleAddSocial = () => {
@@ -120,6 +124,25 @@ export const NavigationSeoManager: React.FC<NavigationSeoManagerProps> = ({
     });
     setSocialPlatform('');
     setSocialUrl('');
+  };
+
+  const handlePublishNavSeo = async () => {
+    setNotice(null);
+    setError(null);
+    if (!canEditCms) {
+      setError('Forbidden: requires cms.edit permission.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiClient.updateSeoRedirects(draftCms.seo.redirects);
+      await onPublishNavSeoNow(draftCms, 'Published updated navigation, SEO metadata, and 301 redirects');
+      setNotice('Navigation, SEO metadata, and 301 redirect rules published live.');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to publish SEO settings.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -274,7 +297,7 @@ export const NavigationSeoManager: React.FC<NavigationSeoManagerProps> = ({
               <span>SEO, Metadata, Sitemap &amp; URL Redirects</span>
             </h3>
             <p className="text-xs text-slate-500">
-              Control public search indexing, Open Graph tags, canonical URLs, and internal redirects.
+              Control public search indexing, Open Graph tags, canonical URLs, and server-side 301 redirects.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -287,13 +310,11 @@ export const NavigationSeoManager: React.FC<NavigationSeoManagerProps> = ({
             </button>
             <button
               type="button"
-              disabled={!canEditCms}
-              onClick={() =>
-                onPublishNavSeoNow(draftCms, 'Published updated navigation and SEO metadata')
-              }
-              className="rounded bg-[#0F172A] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E293B]"
+              disabled={!canEditCms || saving}
+              onClick={() => void handlePublishNavSeo()}
+              className="rounded bg-[#0F172A] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E293B] disabled:opacity-50"
             >
-              Publish Nav &amp; SEO Live
+              {saving ? 'Publishing...' : 'Publish Nav & SEO Live'}
             </button>
           </div>
         </div>
@@ -349,11 +370,14 @@ export const NavigationSeoManager: React.FC<NavigationSeoManagerProps> = ({
 
         {showSitemapXml && (
           <pre className="max-h-48 overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-3 font-mono text-[11px] text-emerald-300">
-            {buildSitemapXml(draftCms)}
+            {buildSitemapXml(
+              draftCms,
+              'https://primeexecutiveresidency.com',
+              properties.filter((p) => p.isActive).map((p) => p.slug)
+            )}
           </pre>
         )}
 
-        {/* Per-page SEO Cards */}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {draftCms.seo.pages.map((page) => (
             <div key={page.routePath} className="rounded-lg border border-slate-200 p-3.5 space-y-2 text-xs">
@@ -407,7 +431,6 @@ export const NavigationSeoManager: React.FC<NavigationSeoManagerProps> = ({
           ))}
         </div>
 
-        {/* Redirect Rules */}
         <div className="border-t border-slate-200 pt-4 space-y-3 text-xs">
           <h4 className="font-semibold">Validated Internal URL Redirect Rules</h4>
           <div className="space-y-1.5">
@@ -450,7 +473,7 @@ export const NavigationSeoManager: React.FC<NavigationSeoManagerProps> = ({
               disabled={!canEditCms}
               value={toPath}
               onChange={(e) => setToPath(e.target.value)}
-              placeholder="/about"
+              placeholder="/about-us"
               className="rounded border border-slate-300 px-2.5 py-1.5 font-mono"
             />
             <button

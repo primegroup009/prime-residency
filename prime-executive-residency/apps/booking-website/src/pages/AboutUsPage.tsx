@@ -225,6 +225,8 @@ export const AboutUsPage: React.FC<AboutUsPageProps> = ({ cmsConfig, onNavigate 
                   src={aboutContent.facilitiesImage}
                   alt="Prime Executive Residency reception and facilities lounge"
                   className="aspect-[16/9] w-full object-cover"
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                 />
               </div>
@@ -290,7 +292,7 @@ export const AboutUsPage: React.FC<AboutUsPageProps> = ({ cmsConfig, onNavigate 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => onNavigate('/booking')}
+              onClick={() => onNavigate('/online-booking')}
               className="inline-flex items-center gap-2 rounded-lg bg-[#B6862C] px-5 py-3 text-sm font-semibold text-white hover:bg-[#9E7322]"
             >
               <span>Book Online Now</span>
@@ -298,7 +300,7 @@ export const AboutUsPage: React.FC<AboutUsPageProps> = ({ cmsConfig, onNavigate 
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('/contact')}
+              onClick={() => onNavigate('/contact-us')}
               className="inline-flex items-center gap-2 rounded-lg border border-white/30 bg-white/10 px-5 py-3 text-sm font-medium text-white hover:bg-white/20"
             >
               <PhoneCall className="h-4 w-4" />

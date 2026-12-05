@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS seasonal_offers (
   INDEX idx_offers_active_dates (is_enabled, is_published, start_date, expiry_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-ALTER TABLE bookings
-  ADD COLUMN IF NOT EXISTS applied_offer_id BIGINT UNSIGNED NULL AFTER discount_pkr,
-  ADD COLUMN IF NOT EXISTS applied_offer_title VARCHAR(180) NULL AFTER applied_offer_id;
+SET @col1 = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bookings' AND COLUMN_NAME = 'applied_offer_id');
+SET @sql1 = IF(@col1 = 0, 'ALTER TABLE bookings ADD COLUMN applied_offer_id BIGINT UNSIGNED NULL AFTER discount_pkr', 'SELECT 1');
+PREPARE s1 FROM @sql1; EXECUTE s1; DEALLOCATE PREPARE s1;
+
+SET @col2 = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bookings' AND COLUMN_NAME = 'applied_offer_title');
+SET @sql2 = IF(@col2 = 0, 'ALTER TABLE bookings ADD COLUMN applied_offer_title VARCHAR(180) NULL AFTER applied_offer_id', 'SELECT 1');
+PREPARE s2 FROM @sql2; EXECUTE s2; DEALLOCATE PREPARE s2;

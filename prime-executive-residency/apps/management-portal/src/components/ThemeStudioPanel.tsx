@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Monitor,
@@ -10,20 +10,25 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import { INITIAL_THEME_CONFIG } from '../../../../shared/data/initialInventory';
-import type { CmsThemeConfig } from '../../../../shared/types';
+import type { CmsSiteConfig, CmsThemeConfig } from '../../../../shared/types';
+import { ApiClientError, apiClient } from '../../../../shared/services/apiClient';
 import { computeThemeCssVars } from '../../../../shared/services/rbacEnforcement';
-import {
-  publishThemeInState,
-  restoreThemeVersionInState,
-  saveThemeDraftInState,
-  type ResidencyEcosystemState,
-} from '../../../../shared/services/residencyStore';
+
+export interface ThemeVersionRecord {
+  versionId: string;
+  label: string;
+  theme: CmsThemeConfig;
+  isPublished: boolean;
+  isDraft: boolean;
+  createdAt: string;
+}
 
 interface ThemeStudioPanelProps {
-  ecosystemState: ResidencyEcosystemState;
-  authenticatedEmail: string | null;
+  cmsConfig: CmsSiteConfig;
+  publishedTheme: CmsThemeConfig;
+  themeVersions: ThemeVersionRecord[];
   canManageTheme: boolean;
-  onUpdateState: (updater: (prev: ResidencyEcosystemState) => ResidencyEcosystemState) => void;
+  onThemesChanged: () => Promise<void>;
 }
 
 const DARK_PRESET: CmsThemeConfig = {
@@ -61,60 +66,48 @@ const COLOR_FIELDS: Array<{ key: keyof CmsThemeConfig; label: string }> = [
 ];
 
 export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
-  ecosystemState,
-  authenticatedEmail,
+  cmsConfig,
+  publishedTheme,
+  themeVersions,
   canManageTheme,
-  onUpdateState,
+  onThemesChanged,
 }) => {
-  const [draft, setDraft] = useState<CmsThemeConfig>(ecosystemState.draftTheme);
+  const [draft, setDraft] = useState<CmsThemeConfig>(publishedTheme);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [publishLabel, setPublishLabel] = useState('');
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setDraft(publishedTheme);
+  }, [publishedTheme]);
+
   const cssVars = computeThemeCssVars(draft);
 
-  const handleSaveDraft = () => {
+  const handleSaveTheme = async (publishNow: boolean, themeToSave: CmsThemeConfig = draft, label?: string) => {
     setNotice(null);
     setError(null);
-    const res = saveThemeDraftInState(ecosystemState, authenticatedEmail, draft);
-    if (!res.ok) {
-      setError(res.message);
+    if (!canManageTheme) {
+      setError('Forbidden: requires theme.manage permission.');
       return;
     }
-    onUpdateState(() => res.nextState);
-    setNotice('Theme draft saved (not yet published publicly).');
-  };
-
-  const handlePublish = () => {
-    setNotice(null);
-    setError(null);
-    const res = publishThemeInState(
-      ecosystemState,
-      authenticatedEmail,
-      draft,
-      publishLabel || `${draft.appearanceMode} Theme Publish`
-    );
-    if (!res.ok) {
-      setError(res.message);
-      return;
+    setSaving(true);
+    try {
+      const lbl = label || publishLabel || `${themeToSave.appearanceMode} Theme ${publishNow ? 'Release' : 'Draft'}`;
+      const res = await apiClient.saveTheme(themeToSave, lbl, publishNow);
+      await onThemesChanged();
+      if (publishNow) {
+        setPublishLabel('');
+        setNotice(`Theme ${res.versionId} published live to the Public Booking Website.`);
+      } else {
+        setNotice(`Theme draft ${res.versionId} saved (not yet published publicly).`);
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to save theme configuration.');
+    } finally {
+      setSaving(false);
     }
-    onUpdateState(() => res.nextState);
-    setPublishLabel('');
-    setNotice('Theme published live to the Public Booking Website.');
-  };
-
-  const handleRestoreVersion = (versionId: string) => {
-    setNotice(null);
-    setError(null);
-    const res = restoreThemeVersionInState(ecosystemState, authenticatedEmail, versionId);
-    if (!res.ok) {
-      setError(res.message);
-      return;
-    }
-    onUpdateState(() => res.nextState);
-    setDraft(res.nextState.publishedTheme);
-    setNotice(`Restored theme snapshot ${versionId} live.`);
   };
 
   const applyPreset = (mode: 'light' | 'dark') => {
@@ -143,7 +136,6 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
       )}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Controls Column */}
         <div className="space-y-5 rounded-lg border border-slate-200 bg-white p-5 xl:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-sm font-semibold">
@@ -153,7 +145,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
             <div className="flex gap-1.5">
               <button
                 type="button"
-                disabled={!canManageTheme}
+                disabled={!canManageTheme || saving}
                 onClick={() => applyPreset('light')}
                 className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium hover:bg-slate-50"
               >
@@ -161,7 +153,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
               </button>
               <button
                 type="button"
-                disabled={!canManageTheme}
+                disabled={!canManageTheme || saving}
                 onClick={() => applyPreset('dark')}
                 className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium hover:bg-slate-50"
               >
@@ -170,7 +162,6 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
             </div>
           </div>
 
-          {/* Color Palette Grid */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {COLOR_FIELDS.map((field) => {
               const val = String(draft[field.key]);
@@ -183,7 +174,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                     <input
                       id={`thm-${field.key}`}
                       type="color"
-                      disabled={!canManageTheme}
+                      disabled={!canManageTheme || saving}
                       value={val}
                       onChange={(e) => setDraft((p) => ({ ...p, [field.key]: e.target.value }))}
                       className="h-6 w-7 cursor-pointer rounded border border-slate-300 p-0"
@@ -195,7 +186,6 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
             })}
           </div>
 
-          {/* Typography & Styling */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="thm-hfont" className="block text-xs font-medium text-slate-600 mb-1">
@@ -203,7 +193,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
               </label>
               <select
                 id="thm-hfont"
-                disabled={!canManageTheme}
+                disabled={!canManageTheme || saving}
                 value={draft.headingFont}
                 onChange={(e) =>
                   setDraft((p) => ({
@@ -226,7 +216,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
               </label>
               <select
                 id="thm-bfont"
-                disabled={!canManageTheme}
+                disabled={!canManageTheme || saving}
                 value={draft.bodyFont}
                 onChange={(e) =>
                   setDraft((p) => ({
@@ -250,7 +240,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <select
                   id="thm-hscale"
-                  disabled={!canManageTheme}
+                  disabled={!canManageTheme || saving}
                   value={draft.headingScale}
                   onChange={(e) =>
                     setDraft((p) => ({
@@ -266,7 +256,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                 </select>
                 <select
                   aria-label="Heading weight"
-                  disabled={!canManageTheme}
+                  disabled={!canManageTheme || saving}
                   value={draft.headingWeight}
                   onChange={(e) =>
                     setDraft((p) => ({
@@ -290,7 +280,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <select
                   id="thm-bsize"
-                  disabled={!canManageTheme}
+                  disabled={!canManageTheme || saving}
                   value={draft.bodySizePx}
                   onChange={(e) =>
                     setDraft((p) => ({
@@ -307,7 +297,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                 </select>
                 <select
                   aria-label="Border radius"
-                  disabled={!canManageTheme}
+                  disabled={!canManageTheme || saving}
                   value={draft.borderRadius}
                   onChange={(e) =>
                     setDraft((p) => ({
@@ -333,7 +323,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <select
                   id="thm-btn"
-                  disabled={!canManageTheme}
+                  disabled={!canManageTheme || saving}
                   value={draft.buttonStyle}
                   onChange={(e) =>
                     setDraft((p) => ({
@@ -349,7 +339,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                 </select>
                 <select
                   aria-label="Card style"
-                  disabled={!canManageTheme}
+                  disabled={!canManageTheme || saving}
                   value={draft.cardStyle}
                   onChange={(e) =>
                     setDraft((p) => ({
@@ -373,7 +363,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
               <div className="grid grid-cols-3 gap-1.5">
                 <select
                   id="thm-hdr"
-                  disabled={!canManageTheme}
+                  disabled={!canManageTheme || saving}
                   value={draft.headerLayout}
                   onChange={(e) =>
                     setDraft((p) => ({
@@ -388,7 +378,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                 </select>
                 <select
                   aria-label="Footer layout"
-                  disabled={!canManageTheme}
+                  disabled={!canManageTheme || saving}
                   value={draft.footerLayout}
                   onChange={(e) =>
                     setDraft((p) => ({
@@ -403,7 +393,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                 </select>
                 <select
                   aria-label="Section spacing"
-                  disabled={!canManageTheme}
+                  disabled={!canManageTheme || saving}
                   value={draft.sectionSpacing}
                   onChange={(e) =>
                     setDraft((p) => ({
@@ -424,7 +414,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
           <div className="border-t border-slate-200 pt-4 space-y-3">
             <input
               type="text"
-              disabled={!canManageTheme}
+              disabled={!canManageTheme || saving}
               value={publishLabel}
               onChange={(e) => setPublishLabel(e.target.value)}
               placeholder="Optional theme release label (e.g., Autumn Gold Palette)"
@@ -433,8 +423,8 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={!canManageTheme}
-                onClick={handleSaveDraft}
+                disabled={!canManageTheme || saving}
+                onClick={() => void handleSaveTheme(false)}
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 <Save className="h-3.5 w-3.5" />
@@ -442,8 +432,8 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
               </button>
               <button
                 type="button"
-                disabled={!canManageTheme}
-                onClick={handlePublish}
+                disabled={!canManageTheme || saving}
+                onClick={() => void handleSaveTheme(true)}
                 className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E293B] disabled:bg-slate-300"
               >
                 <UploadCloud className="h-3.5 w-3.5" />
@@ -451,7 +441,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setDraft(ecosystemState.publishedTheme)}
+                onClick={() => setDraft(publishedTheme)}
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-3 py-2 text-xs text-slate-600 hover:bg-slate-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -503,7 +493,6 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                   previewDevice === 'mobile' ? 'w-[340px]' : 'w-full'
                 }`}
               >
-                {/* Preview Header */}
                 <div
                   style={{
                     backgroundColor: draft.headerBgColor,
@@ -515,21 +504,20 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <img
-                      src={ecosystemState.cmsConfig.officialLogoPath}
+                      src={cmsConfig.officialLogoPath}
                       alt="Logo Preview"
                       className="h-8 w-auto object-contain"
                     />
                     <div className="text-left">
-                      <p className="text-xs font-semibold leading-none">{ecosystemState.cmsConfig.siteName}</p>
+                      <p className="text-xs font-semibold leading-none">{cmsConfig.siteName}</p>
                       <p style={{ color: draft.accentColor }} className="text-[10px]">
-                        {ecosystemState.cmsConfig.tagline}
+                        {cmsConfig.tagline}
                       </p>
                     </div>
                   </div>
-                  <span className="text-[10px] opacity-80">Home · Apartments · Rooms · Contact</span>
+                  <span className="text-[10px] opacity-80">Home · Apartments · Rooms · Contact Us</span>
                 </div>
 
-                {/* Preview Hero & Sample Card */}
                 <div className="p-4 space-y-3">
                   <p style={{ color: draft.accentColor }} className="text-[10px] font-semibold uppercase tracking-widest">
                     Commercial Market Satellite Town, Rawalpindi
@@ -542,10 +530,10 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                     }}
                     className="text-lg leading-snug"
                   >
-                    {ecosystemState.cmsConfig.heroTitle}
+                    {cmsConfig.heroTitle}
                   </h4>
                   <p style={{ color: draft.mutedTextColor }} className="text-xs">
-                    {ecosystemState.cmsConfig.heroSubtitle.slice(0, 110)}...
+                    {cmsConfig.heroSubtitle.slice(0, 110)}...
                   </p>
 
                   <div
@@ -588,12 +576,11 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                       }}
                       className="px-3 py-1.5 text-xs font-semibold"
                     >
-                      {ecosystemState.cmsConfig.heroBannerCtaLabel}
+                      {cmsConfig.heroBannerCtaLabel}
                     </button>
                   </div>
                 </div>
 
-                {/* Preview Footer */}
                 <div
                   style={{
                     backgroundColor: draft.footerBgColor,
@@ -601,7 +588,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                   }}
                   className="border-t border-black/10 px-4 py-2.5 text-[10px]"
                 >
-                  {ecosystemState.cmsConfig.contactPhone} · {ecosystemState.cmsConfig.contactEmail}
+                  {cmsConfig.contactPhone} · {cmsConfig.contactEmail}
                 </div>
               </div>
             </div>
@@ -610,7 +597,7 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
           <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
             <h3 className="text-sm font-semibold">Theme Version History</h3>
             <div className="space-y-2 max-h-52 overflow-y-auto text-xs">
-              {ecosystemState.themeHistory.map((snap) => (
+              {themeVersions.map((snap) => (
                 <div
                   key={snap.versionId}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 px-3 py-2"
@@ -618,17 +605,24 @@ export const ThemeStudioPanel: React.FC<ThemeStudioPanelProps> = ({
                   <div>
                     <span className="font-mono font-semibold text-slate-900">{snap.versionId}</span>
                     <span className="ml-2 text-slate-700">{snap.label}</span>
+                    {snap.isPublished && (
+                      <span className="ml-2 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                        Live
+                      </span>
+                    )}
                     <span className="block text-[11px] text-slate-500">
-                      {snap.publishedAt.slice(0, 16).replace('T', ' ')} · {snap.publishedByEmail}
+                      {snap.createdAt.slice(0, 16).replace('T', ' ')}
                     </span>
                   </div>
                   <button
                     type="button"
-                    disabled={!canManageTheme}
-                    onClick={() => handleRestoreVersion(snap.versionId)}
+                    disabled={!canManageTheme || saving}
+                    onClick={() =>
+                      void handleSaveTheme(true, snap.theme, `Restored ${snap.versionId}`)
+                    }
                     className="rounded border border-slate-300 px-2.5 py-1 font-medium hover:bg-slate-50"
                   >
-                    Restore
+                    Restore Live
                   </button>
                 </div>
               ))}

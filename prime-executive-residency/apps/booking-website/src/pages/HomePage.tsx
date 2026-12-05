@@ -121,9 +121,12 @@ export const HomePage: React.FC<HomePageProps> = ({
               <img
                 src={
                   cmsConfig.heroBannerImage ||
-                  '/src/assets/images/hero_per_exterior_1796380540045.jpg'
+                  '/assets/images/hero-exterior-rawalpindi.jpg'
                 }
                 alt={cmsConfig.seo.defaultImageAlt || 'Prime Executive Residency exterior architectural view'}
+                width={1600}
+                height={900}
+                fetchPriority="high"
                 className="h-full w-full object-cover opacity-55"
                 referrerPolicy="no-referrer"
               />
@@ -150,7 +153,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <div className="flex flex-wrap items-center gap-4 pt-2">
                   <button
                     type="button"
-                    onClick={() => onNavigate('/booking')}
+                    onClick={() => onNavigate('/online-booking')}
                     style={{
                       backgroundColor: theme.accentColor,
                       color: '#FFFFFF',
@@ -306,7 +309,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <PropertyCard
                   key={property.id}
                   property={property}
-                  onViewDetails={(slug) => onNavigate(`/property/${slug}`)}
+                  onViewDetails={(slug) => onNavigate(`/properties/${slug}`)}
                   onQuickBook={(id) => onQuickBook(id)}
                 />
               ))}
@@ -344,7 +347,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => onNavigate('/offers')}
+                  onClick={() => onNavigate('/special-offers')}
                   style={{ borderRadius: 'var(--per-radius)' }}
                   className="self-start border border-black/15 bg-white px-4 py-2 text-sm font-medium text-[#14171F] hover:bg-[#F3F1EC]"
                 >
@@ -387,6 +390,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                             <img
                               src={offer.bannerImageUrl}
                               alt={offer.title}
+                              loading="lazy"
+                              decoding="async"
                               className="h-full w-full object-cover"
                               referrerPolicy="no-referrer"
                             />
@@ -458,6 +463,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <img
                     src={cmsConfig.aboutContent.facilitiesImage}
                     alt="Prime Executive Residency reception and study lounge"
+                    loading="lazy"
+                    decoding="async"
                     className="h-full min-h-[280px] w-full object-cover"
                     referrerPolicy="no-referrer"
                   />
@@ -521,7 +528,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                         </p>
                         <button
                           type="button"
-                          onClick={() => onNavigate('/about')}
+                          onClick={() => onNavigate('/about-us')}
                           className="mt-2 text-xs font-semibold hover:underline"
                           style={{ color: theme.accentColor }}
                         >
@@ -727,7 +734,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   {sec.ctaLabel && (
                     <button
                       type="button"
-                      onClick={() => onNavigate(sec.ctaPath || '/booking')}
+                      onClick={() => onNavigate(sec.ctaPath || '/online-booking')}
                       style={primaryButtonStyle}
                       className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium hover:opacity-90"
                     >

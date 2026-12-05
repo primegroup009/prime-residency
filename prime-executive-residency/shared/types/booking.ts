@@ -47,6 +47,7 @@ export interface BookingPriceBreakdown {
 export interface BookingRecord {
   id: number;
   bookingCode: string; // e.g., PER-BKG-2026-00001
+  invoiceNumber?: string | null;
   customerId: number;
   customerCode: string;
   customerName: string;

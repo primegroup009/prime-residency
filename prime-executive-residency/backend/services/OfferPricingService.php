@@ -21,11 +21,12 @@ final class OfferPricingService
         $sql = 'SELECT * FROM seasonal_offers
                 WHERE is_enabled = 1
                   AND is_published = 1
-                  AND start_date <= :checkin
-                  AND expiry_date >= :checkin
+                  AND start_date <= :checkin1
+                  AND expiry_date >= :checkin2
                   AND expiry_date >= :today';
         $params = [
-            ':checkin' => $checkInDate,
+            ':checkin1' => $checkInDate,
+            ':checkin2' => $checkInDate,
             ':today' => $today,
         ];
 

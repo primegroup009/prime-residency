@@ -5,16 +5,16 @@ import { filterPublicNavLinks } from '../../../../shared/services/rbacEnforcemen
 
 export type PublicRoutePath =
   | '/'
-  | '/about'
+  | '/about-us'
   | '/apartments'
   | '/rooms'
-  | '/offers'
+  | '/special-offers'
   | '/gallery'
-  | '/booking'
-  | '/confirmation'
-  | '/contact'
-  | '/terms'
-  | `/property/${string}`;
+  | '/online-booking'
+  | '/booking-confirmation'
+  | '/contact-us'
+  | '/terms-of-service'
+  | `/properties/${string}`;
 
 interface WebsiteHeaderProps {
   cmsConfig: CmsSiteConfig;
@@ -58,10 +58,12 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
       >
         {/* Official PER Logo + Brand Name + Tagline directly beneath */}
         <a
-          href="#/"
+          href="/"
           onClick={(e) => {
-            e.preventDefault();
-            handleNav('/');
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+              e.preventDefault();
+              handleNav('/');
+            }
           }}
           className="flex min-w-0 items-center gap-2 sm:gap-3 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4"
         >
@@ -99,10 +101,12 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
             return (
               <a
                 key={item.path}
-                href={`#${item.path}`}
+                href={item.path}
                 onClick={(e) => {
-                  e.preventDefault();
-                  handleNav(item.path);
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    handleNav(item.path);
+                  }
                 }}
                 style={{
                   borderBottomColor: isActive ? theme.accentColor : 'transparent',
@@ -119,7 +123,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
         <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           <button
             type="button"
-            onClick={() => handleNav('/booking')}
+            onClick={() => handleNav('/online-booking')}
             style={{
               backgroundColor:
                 theme.buttonStyle === 'outline' ? 'transparent' : theme.buttonBgColor,
@@ -156,10 +160,12 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
             {navLinks.map((item) => (
               <a
                 key={item.path}
-                href={`#${item.path}`}
+                href={item.path}
                 onClick={(e) => {
-                  e.preventDefault();
-                  handleNav(item.path);
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    handleNav(item.path);
+                  }
                 }}
                 className="flex min-h-[44px] items-center rounded-md px-3 text-sm font-medium hover:bg-black/5"
               >

@@ -75,7 +75,7 @@ export const SpecialOffersPage: React.FC<SpecialOffersPageProps> = ({
           <div className="pt-2">
             <button
               type="button"
-              onClick={() => onNavigate('/booking')}
+              onClick={() => onNavigate('/online-booking')}
               className="rounded-lg bg-[#14171F] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#282E3D]"
             >
               Proceed to Standard Booking
@@ -106,6 +106,8 @@ export const SpecialOffersPage: React.FC<SpecialOffersPageProps> = ({
                     <img
                       src={offer.bannerImageUrl}
                       alt={offer.title}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                       referrerPolicy="no-referrer"
                     />

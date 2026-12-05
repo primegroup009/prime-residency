@@ -39,6 +39,8 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             src={property.heroImage}
             alt={`${property.name} interior at Prime Executive Residency`}
             className="h-full w-full object-cover"
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
           />

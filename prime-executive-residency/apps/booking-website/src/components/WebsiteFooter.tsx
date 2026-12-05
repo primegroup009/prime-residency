@@ -17,8 +17,10 @@ export const WebsiteFooter: React.FC<WebsiteFooterProps> = ({
   onNavigate,
 }) => {
   const handleLink = (e: React.MouseEvent, path: string) => {
-    e.preventDefault();
-    onNavigate(path);
+    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      onNavigate(path);
+    }
   };
 
   const publicLinks = filterPublicNavLinks(cmsConfig.footerLinks, portalRouteSlug).filter(
@@ -96,7 +98,7 @@ export const WebsiteFooter: React.FC<WebsiteFooterProps> = ({
               {publicLinks.map((link) => (
                 <a
                   key={link.path}
-                  href={`#${link.path}`}
+                  href={link.path}
                   onClick={(e) => handleLink(e, link.path)}
                   className="hover:underline"
                 >
@@ -114,7 +116,7 @@ export const WebsiteFooter: React.FC<WebsiteFooterProps> = ({
                   {colOneLinks.map((link) => (
                     <li key={link.path}>
                       <a
-                        href={`#${link.path}`}
+                        href={link.path}
                         onClick={(e) => handleLink(e, link.path)}
                         className="hover:underline"
                       >
@@ -133,7 +135,7 @@ export const WebsiteFooter: React.FC<WebsiteFooterProps> = ({
                   {colTwoLinks.map((link) => (
                     <li key={link.path}>
                       <a
-                        href={`#${link.path}`}
+                        href={link.path}
                         onClick={(e) => handleLink(e, link.path)}
                         className="hover:underline"
                       >
